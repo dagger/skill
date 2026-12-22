@@ -58,7 +58,8 @@ type SkillTests {
     assert(after.file(".agents/skills/dagger/SKILL.md").contents == "released skill two\n", "Missing released skill")
     assert(after.file(".claude/skills/dagger/SKILL.md").contents == "released skill two\n", "Missing second skill")
     assert(after.file(".agents/skills/other/SKILL.md").contents == "keep\n", "Changed unrelated skill")
-    assert(after.file("source.txt").contents == "keep\n", "Changed project source")
+    assert(before.withChanges(changes).file("source.txt").contents == "keep\n", "Changed project source")
+    assert(after.exists("source.txt") == false, "Read a file that cannot hold or select a skill")
     assert(skill(repository: localRepository).generate(after.asWorkspace).isEmpty, "Repeated generation changed files")
     let stale = after.withNewFile(".agents/skills/dagger/obsolete.txt", "old\n")
     assert(skill(repository: localRepository).generate(stale.asWorkspace).after.exists(".agents/skills/dagger/obsolete.txt") == false, "Obsolete managed file was kept")
@@ -113,6 +114,13 @@ type SkillTests {
     )
     assert(both.exists(".agents/skills/dagger/SKILL.md"), "Both files did not select .agents/skills")
     assert(both.exists(".claude/skills/dagger/SKILL.md"), "A symlinked CLAUDE.md did not select .claude/skills")
+
+    let linked = installed(
+      directory
+        .withNewFile("docs/agents.md", "agents\n")
+        .withSymlink("docs/agents.md", "CLAUDE.md")
+    )
+    assert(linked.exists(".claude/skills/dagger/SKILL.md"), "A CLAUDE.md linked into docs did not select .claude/skills")
 
     let existing = installed(
       directory
