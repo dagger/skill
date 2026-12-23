@@ -12,6 +12,36 @@ type DaggerSkill {
 
   let repository: GitRepository!
 
+  let agentDirectories = [".agents", ".claude", ".cursor", ".gemini", ".github", ".opencode"]
+
+  """
+  The parts of the workspace root that can hold a skill or select a directory
+  for one. Reading only these spares a new engine a fetch of the whole
+  repository.
+  """
+  let agentFiles(ws: Workspace!): Directory! {
+    ws.directory("/", include: agentDirectories + ["AGENTS.md", "CLAUDE.md"])
+  }
+
+  """
+  Whether path is a file at the workspace root, following symbolic links.
+  """
+  let hasInstructions(ws: Workspace!, path: String!): Boolean! {
+    let source = agentFiles(ws)
+    if (source.exists(path)) {
+      source.exists(path, expectedType: ExistsType.REGULAR_TYPE)
+    } else if (source.exists(path, expectedType: ExistsType.SYMLINK_TYPE, doNotFollowSymlinks: true)) {
+      # The link may point to a file that agentFiles leaves out, such as
+      # docs/agents.md, and then it dangles here. A module can't read where a
+      # link points, so only the whole workspace can answer. Without this read,
+      # such a link would select no directory. It fetches everything, so it is
+      # made for this case alone.
+      ws.directory("/").exists(path, expectedType: ExistsType.REGULAR_TYPE)
+    } else {
+      false
+    }
+  }
+
   let releasedContent: Directory! {
     let release = repository.latest
     if (release.ref.hasPrefix("refs/tags/") == false) {
@@ -26,8 +56,8 @@ type DaggerSkill {
   CLAUDE.md selects .claude/skills. Symbolic links are skipped.
   """
   pub targets(ws: Workspace!): [String!]! {
-    let source = ws.directory("/")
-    let existing = [".agents", ".claude", ".cursor", ".gemini", ".github", ".opencode"]
+    let source = agentFiles(ws)
+    let existing = agentDirectories
       .filter { agent =>
         source.exists(agent, expectedType: ExistsType.DIRECTORY_TYPE, doNotFollowSymlinks: true)
       }
@@ -41,9 +71,11 @@ type DaggerSkill {
           let instructions = if (agent == ".agents") { "AGENTS.md" } else { "CLAUDE.md" }
           let agentFree = source.exists(agent, doNotFollowSymlinks: true) == false
           let agentDirectory = source.exists(agent, expectedType: ExistsType.DIRECTORY_TYPE, doNotFollowSymlinks: true)
-          source.exists(instructions, expectedType: ExistsType.REGULAR_TYPE) and
-            (agentFree or agentDirectory) and
-            source.exists(agent + "/skills", doNotFollowSymlinks: true) == false
+          # hasInstructions can read the whole workspace, so ask it last, only
+          # for a directory that the instructions could still select.
+          (agentFree or agentDirectory) and
+            source.exists(agent + "/skills", doNotFollowSymlinks: true) == false and
+            hasInstructions(ws, instructions)
         }
         .map { agent => agent + "/skills" }
     } else {
@@ -65,7 +97,7 @@ type DaggerSkill {
     if (paths.length == 0) {
       raise "No skill directory or agent instructions found. Create the skills directory your agent reads, such as .claude/skills or .agents/skills, then generate again."
     }
-    let before = ws.directory("/")
+    let before = agentFiles(ws)
     let after = paths.reduce(before) { output, target =>
       let destination = target + "/dagger"
       let marker = destination + "/.dagger-managed"
